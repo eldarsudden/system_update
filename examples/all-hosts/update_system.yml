@@ -1,0 +1,3 @@
+---
+- name: Run the system update playbook with example inventory settings
+  ansible.builtin.import_playbook: ../../update_system.yml

@@ -1,0 +1,37 @@
+---
+- name: Run explicitly enabled system maintenance
+  when: system_update_enabled | bool
+  block:
+    - name: Initialize this invocation's result
+      ansible.builtin.set_fact:
+        system_update_reboot_required: null
+        system_update_result:
+          status: running
+          check_mode: "{{ ansible_check_mode }}"
+          prechecks_passed: false
+          repositories_checked: false
+          disk_space: {}
+          packages_changed: false
+          reboot_required: null
+          reboot_performed: false
+
+    - name: Run system maintenance
+      ansible.builtin.include_tasks: update.yml
+
+    - name: Record successful completion
+      ansible.builtin.set_fact:
+        system_update_result: >-
+          {{ system_update_result | combine({'status': 'check_mode' if ansible_check_mode else 'success'}) }}
+  rescue:
+    - name: Record the failure without hiding completed steps
+      ansible.builtin.set_fact:
+        system_update_result: >-
+          {{ system_update_result | combine({
+            'status': 'failed',
+            'failed_task': ansible_failed_task.name,
+            'error': ansible_failed_result.msg | default('Task failed')
+          }) }}
+
+    - name: Stop maintenance after failure
+      ansible.builtin.fail:
+        msg: "{{ system_update_result }}"

@@ -1,0 +1,12 @@
+---
+- name: Load all role task files for syntax checking
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Load role
+      ansible.builtin.import_role:
+        name: system_update
+    - name: Load update tasks
+      ansible.builtin.import_tasks: ../tasks/update.yml
+    - name: Load preflight tasks
+      ansible.builtin.import_tasks: ../tasks/preflight.yml

@@ -1,0 +1,12 @@
+---
+system_update_enabled: false
+system_update_security_only: false
+system_update_exclude: []
+system_update_refresh_cache: true
+system_update_reboot: false
+system_update_reboot_timeout: 600
+system_update_min_free_mb:
+  /: 1024
+  /var: 1024
+  /boot: 256
+system_update_check_repositories: true

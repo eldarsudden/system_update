@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: system_update
+  author: system_update maintainers
+  description: Explicit system updates and optional reboots on Red Hat family hosts with DNF 4
+  min_ansible_version: '2.15'
+  galaxy_tags:
+    - system
+    - updates
+    - packages
+dependencies: []

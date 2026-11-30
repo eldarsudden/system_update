@@ -1,0 +1,94 @@
+---
+- name: Validate disk space thresholds
+  ansible.builtin.assert:
+    that:
+      - system_update_min_free_mb is mapping
+    fail_msg: system_update_min_free_mb must map absolute paths to non-negative integer MiB thresholds.
+
+- name: Validate each disk space threshold
+  ansible.builtin.assert:
+    that:
+      - item.key is string
+      - item.key is match('^/')
+      - item.value is integer
+      - item.value is not boolean
+      - item.value >= 0
+    fail_msg: Each disk space threshold must use an absolute path and a non-negative integer MiB value.
+  loop: "{{ system_update_min_free_mb | dict2items }}"
+
+- name: Measure available space on the filesystem containing each path
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_facts['python']['executable'] }}"
+      - '-c'
+      - >-
+        import json, os, sys;
+        s = os.statvfs(sys.argv[1]);
+        print(json.dumps({'available_bytes': s.f_bavail * s.f_frsize}))
+      - "{{ item.key }}"
+  loop: "{{ system_update_min_free_mb | dict2items }}"
+  register: _system_update_disk_checks
+  changed_when: false
+  check_mode: false
+
+- name: Record measured disk space
+  ansible.builtin.set_fact:
+    system_update_result: >-
+      {{ system_update_result | combine({'disk_space':
+        system_update_result.disk_space | combine({item.item.key: {
+          'available_bytes': (item.stdout | from_json).available_bytes,
+          'required_bytes': item.item.value * 1024 * 1024
+        }})
+      }) }}
+  loop: "{{ _system_update_disk_checks.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+
+- name: Require sufficient free disk space before updating
+  ansible.builtin.assert:
+    that:
+      - item.value.available_bytes | int >= item.value.required_bytes | int
+    fail_msg: >-
+      Insufficient disk space at {{ item.key }}:
+      {{ item.value.available_bytes }} bytes available,
+      {{ item.value.required_bytes }} bytes required. No packages have been updated.
+  loop: "{{ system_update_result.disk_space | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Check enabled repositories
+  when: system_update_check_repositories | bool
+  block:
+    - name: List enabled repositories
+      ansible.builtin.command:
+        argv: [dnf, '-q', repolist, '--enabled']
+      environment:
+        LC_ALL: C
+      register: _system_update_repolist
+      changed_when: false
+      check_mode: false
+
+    - name: Require at least one enabled repository
+      ansible.builtin.assert:
+        that:
+          - _system_update_repolist.stdout | trim | length > 0
+        fail_msg: No enabled DNF repositories found. No packages have been updated.
+
+    - name: Verify repository metadata availability without skipping failed repositories
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - '--refresh'
+          - '--setopt=*.skip_if_unavailable=False'
+          - makecache
+      register: _system_update_repository_check
+      changed_when: false
+      check_mode: false
+
+    - name: Record successful repository checks
+      ansible.builtin.set_fact:
+        system_update_result: "{{ system_update_result | combine({'repositories_checked': true}) }}"
+
+- name: Record successful preflight checks
+  ansible.builtin.set_fact:
+    system_update_result: "{{ system_update_result | combine({'prechecks_passed': true}) }}"

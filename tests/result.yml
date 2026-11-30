@@ -1,0 +1,29 @@
+---
+- name: Verify structured failure results without package changes
+  hosts: localhost
+  gather_facts: false
+  vars:
+    system_update_enabled: true
+    ansible_facts:
+      os_family: Unsupported
+      pkg_mgr: unsupported
+  tasks:
+    - name: Exercise a rejected platform
+      block:
+        - name: Invoke maintenance role
+          ansible.builtin.include_role:
+            name: system_update
+        - name: Reject an unexpected success
+          ansible.builtin.fail:
+            msg: Unsupported platform was accepted.
+      rescue:
+        - name: Verify that failure results remain available to the caller
+          ansible.builtin.assert:
+            that:
+              - system_update_result.status == 'failed'
+              - not system_update_result.prechecks_passed
+              - not system_update_result.packages_changed
+              - system_update_result.reboot_required is none
+              - not system_update_result.reboot_performed
+              - system_update_result.failed_task == 'Validate supported platform and settings'
+              - system_update_result.error | length > 0

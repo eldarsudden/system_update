@@ -1,0 +1,6 @@
+---
+- name: Verify the default role invocation makes no changes
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - role: system_update

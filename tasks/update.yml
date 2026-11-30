@@ -1,0 +1,90 @@
+---
+- name: Validate supported platform and settings
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'RedHat'
+      - ansible_facts['pkg_mgr'] == 'dnf'
+      - system_update_exclude is sequence
+      - system_update_exclude is not string
+      - system_update_exclude is not mapping
+      - system_update_reboot_timeout | int > 0
+    fail_msg: >-
+      This role requires a Red Hat family host with DNF 4,
+      a list of excluded packages and a positive reboot timeout.
+
+- name: Check reboot detection prerequisite before changing packages
+  ansible.builtin.stat:
+    path: /usr/bin/needs-restarting
+  register: system_update_reboot_tool
+
+- name: Require the reboot detection tool
+  ansible.builtin.assert:
+    that:
+      - system_update_reboot_tool.stat.exists
+      - system_update_reboot_tool.stat.executable | default(false)
+    fail_msg: >-
+      Install dnf-utils (providing /usr/bin/needs-restarting) before
+      running this role. No packages have been updated by this role.
+
+- name: Run preflight checks before changing packages
+  ansible.builtin.include_tasks: preflight.yml
+
+- name: Update installed packages
+  ansible.builtin.dnf:
+    name: '*'
+    state: latest
+    update_only: true
+    update_cache: "{{ system_update_refresh_cache | bool }}"
+    security: "{{ system_update_security_only | bool }}"
+    exclude: "{{ system_update_exclude }}"
+  register: _system_update_packages
+
+- name: Record package changes or predicted changes in check mode
+  ansible.builtin.set_fact:
+    system_update_result: "{{ system_update_result | combine({'packages_changed': _system_update_packages.changed}) }}"
+
+- name: Detect whether a reboot is required
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/needs-restarting
+      - '-r'
+  register: system_update_reboot_check
+  changed_when: false
+  failed_when: >-
+    system_update_reboot_check.rc not in [0, 1] or
+    (system_update_reboot_check.stderr | default('') | trim | length > 0)
+  when: not ansible_check_mode
+
+- name: Record reboot requirement
+  ansible.builtin.set_fact:
+    system_update_reboot_required: "{{ system_update_reboot_check.rc == 1 }}"
+    system_update_result: "{{ system_update_result | combine({'reboot_required': system_update_reboot_check.rc == 1}) }}"
+  when: not ansible_check_mode
+
+- name: Report reboot requirement
+  ansible.builtin.debug:
+    msg: >-
+      Reboot required: {{ system_update_reboot_required }}.
+      Automatic reboot enabled: {{ system_update_reboot | bool }}.
+  when: not ansible_check_mode
+
+- name: Reboot when required and explicitly allowed
+  ansible.builtin.reboot:
+    reboot_timeout: "{{ system_update_reboot_timeout | int }}"
+  register: _system_update_reboot
+  when:
+    - not ansible_check_mode
+    - system_update_reboot | bool
+    - system_update_reboot_required | default(false) | bool
+
+- name: Record completed reboot
+  ansible.builtin.set_fact:
+    system_update_result: "{{ system_update_result | combine({'reboot_performed': true}) }}"
+  when: _system_update_reboot.rebooted | default(false) | bool
+
+- name: Explain check mode limitation
+  ansible.builtin.debug:
+    msg: >-
+      Check mode estimates package changes only. Reboot detection and
+      reboot are skipped because the updates have not been applied.
+  when: ansible_check_mode
