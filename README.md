@@ -83,6 +83,105 @@ ansible-playbook -i inventory.ini update_system.yml \
   -e '{"system_update_serial": 2, "system_update_reboot": true}'
 ```
 
+## Usage Examples
+
+### Prepare an inventory and connect over SSH
+
+Save the following as `inventory.ini`, replacing the hostnames and SSH user:
+
+```ini
+[system_update]
+app01.example.com
+app02.example.com
+db01.example.com
+
+[system_update:vars]
+ansible_user=automation
+```
+
+Preview the update using an SSH key. `--ask-become-pass` prompts for the sudo
+password; omit it if the account has passwordless sudo:
+
+```sh
+ansible-playbook -i inventory.ini update_system.yml \
+  --private-key ~/.ssh/id_ed25519 --ask-become-pass --check --diff
+```
+
+Remove `--check --diff` to apply the update. Check mode still runs the disk
+and repository checks described below.
+
+### Update a single server first
+
+Preview and then apply updates to one host before running against the rest
+of the inventory. Automatic reboots remain disabled by default:
+
+```sh
+ansible-playbook -i inventory.ini update_system.yml --limit app01.example.com --check --diff
+ansible-playbook -i inventory.ini update_system.yml --limit app01.example.com
+```
+
+### Keep maintenance settings in a variables file
+
+Save the following as `maintenance.yml`. This example applies security updates,
+preserves kernel and PostgreSQL packages, requires additional disk space, and
+allows a reboot with a 15-minute timeout. Servers are processed one at a time:
+
+```yaml
+---
+system_update_security_only: true
+system_update_exclude:
+  - 'kernel*'
+  - 'postgresql*'
+system_update_reboot: true
+system_update_reboot_timeout: 900
+system_update_serial: 1
+system_update_min_free_mb:
+  /: 2048
+  /var: 4096
+  /boot: 512
+```
+
+Preview the maintenance run, then apply it:
+
+```sh
+ansible-playbook -i inventory.ini update_system.yml -e @maintenance.yml --check --diff
+ansible-playbook -i inventory.ini update_system.yml -e @maintenance.yml
+```
+
+### Include the role in your own playbook
+
+Install this repository under your project's `roles/system_update` directory,
+then save the following as `maintenance-playbook.yml`:
+
+```yaml
+---
+- name: Update application servers
+  hosts: system_update
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+  roles:
+    - role: system_update
+      system_update_enabled: true
+      system_update_security_only: true
+      system_update_reboot: false
+  post_tasks:
+    - name: Show the maintenance result for this host
+      ansible.builtin.debug:
+        var: system_update_result
+```
+
+Run it from your project's root directory:
+
+```sh
+ansible-playbook -i inventory.ini maintenance-playbook.yml --check --diff
+ansible-playbook -i inventory.ini maintenance-playbook.yml
+```
+
+Set `serial` directly in a custom playbook; `system_update_serial` controls
+only the standalone `update_system.yml` playbook supplied with this role.
+
 ## Configuration
 
 | Variable | Default | Purpose |
