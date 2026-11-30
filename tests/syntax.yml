@@ -10,3 +10,7 @@
       ansible.builtin.import_tasks: ../tasks/update.yml
     - name: Load preflight tasks
       ansible.builtin.import_tasks: ../tasks/preflight.yml
+    - name: Load listener capture tasks
+      ansible.builtin.import_tasks: ../tasks/listeners_before.yml
+    - name: Load listener comparison tasks
+      ansible.builtin.import_tasks: ../tasks/listeners_after.yml

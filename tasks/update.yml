@@ -8,9 +8,26 @@
       - system_update_exclude is not string
       - system_update_exclude is not mapping
       - system_update_reboot_timeout | int > 0
+      - system_update_listener_timeout is integer
+      - system_update_listener_timeout is not boolean
+      - system_update_listener_timeout > 0
+      - system_update_listener_exclude_ports is sequence
+      - system_update_listener_exclude_ports is not string
+      - system_update_listener_exclude_ports is not mapping
     fail_msg: >-
       This role requires a Red Hat family host with DNF 4,
-      a list of excluded packages and a positive reboot timeout.
+      lists of excluded packages and listener ports, a positive reboot timeout,
+      and a positive integer listener timeout.
+
+- name: Validate excluded listener ports
+  ansible.builtin.assert:
+    that:
+      - item is integer
+      - item is not boolean
+      - item >= 1
+      - item <= 65535
+    fail_msg: Excluded listener ports must be integers between 1 and 65535.
+  loop: "{{ system_update_listener_exclude_ports }}"
 
 - name: Check reboot detection prerequisite before changing packages
   ansible.builtin.stat:
@@ -68,6 +85,14 @@
       Automatic reboot enabled: {{ system_update_reboot | bool }}.
   when: not ansible_check_mode
 
+- name: Capture TCP listeners before the planned reboot
+  ansible.builtin.include_tasks: listeners_before.yml
+  when:
+    - not ansible_check_mode
+    - system_update_reboot | bool
+    - system_update_reboot_required | default(false) | bool
+    - system_update_check_listeners | bool
+
 - name: Reboot when required and explicitly allowed
   ansible.builtin.reboot:
     reboot_timeout: "{{ system_update_reboot_timeout | int }}"
@@ -81,6 +106,13 @@
   ansible.builtin.set_fact:
     system_update_result: "{{ system_update_result | combine({'reboot_performed': true}) }}"
   when: _system_update_reboot.rebooted | default(false) | bool
+
+- name: Verify TCP listeners after the completed reboot
+  ansible.builtin.include_tasks: listeners_after.yml
+  when:
+    - not ansible_check_mode
+    - _system_update_reboot.rebooted | default(false) | bool
+    - system_update_check_listeners | bool
 
 - name: Explain check mode limitation
   ansible.builtin.debug:

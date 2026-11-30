@@ -5,6 +5,9 @@ system_update_exclude: []
 system_update_refresh_cache: true
 system_update_reboot: false
 system_update_reboot_timeout: 600
+system_update_check_listeners: true
+system_update_listener_timeout: 300
+system_update_listener_exclude_ports: []
 system_update_min_free_mb:
   /: 1024
   /var: 1024

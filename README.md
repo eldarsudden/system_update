@@ -18,9 +18,12 @@ Repository structure:
 system_update/
 ├── ansible.cfg
 ├── defaults/main.yml
+├── library/system_update_listeners.py
 ├── tasks/
 │   ├── main.yml
 │   ├── preflight.yml
+│   ├── listeners_before.yml
+│   ├── listeners_after.yml
 │   └── update.yml
 ├── meta/main.yml
 ├── update_system.yml
@@ -34,7 +37,9 @@ system_update/
     ├── syntax.yml
     ├── disabled.yml
     ├── result.yml
-    └── test_preflight.py
+    ├── test_preflight.py
+    ├── test_listeners.py
+    └── test_listener_tasks.py
 ```
 
 Run commands from the repository root. `ansible.cfg` sets `roles_path = ..`
@@ -192,6 +197,9 @@ only the standalone `update_system.yml` playbook supplied with this role.
 | `system_update_refresh_cache` | `true` | Refresh the cache before updating packages |
 | `system_update_reboot` | `false` | Allow a reboot if required |
 | `system_update_reboot_timeout` | `600` | Reboot timeout in seconds |
+| `system_update_check_listeners` | `true` | Compare TCP LISTEN endpoints before and after an automatic reboot |
+| `system_update_listener_timeout` | `300` | Seconds to wait for the original TCP listeners after a reboot; positive integer |
+| `system_update_listener_exclude_ports` | `[]` | TCP ports to ignore for both IPv4 and IPv6; integers from 1 to 65535 |
 | `system_update_serial` | `1` | Batch size in the standalone playbook: a number or percentage |
 | `system_update_min_free_mb` | `{'/': 1024, '/var': 1024, '/boot': 256}` | Minimum free space for each path in MiB |
 | `system_update_check_repositories` | `true` | Check that enabled repositories exist and are accessible before updating |
@@ -219,6 +227,46 @@ network and refreshes the metadata cache even when
 in the package installation task itself. To disable the repository check, set
 `system_update_check_repositories: false`.
 
+## TCP Listener Checks Around Reboots
+
+When an automatic reboot is required and allowed, the role captures TCP LISTEN
+endpoints immediately before rebooting, after package updates. After the server
+returns, it polls every five seconds for up to `system_update_listener_timeout`
+seconds until every captured endpoint is listening again.
+
+The comparison uses the address family, local bind address, and port. For example,
+`127.0.0.1:5432` must return on that address; listening on `0.0.0.0:5432` does not
+satisfy that baseline. IPv4 and IPv6 are checked separately. Process IDs, socket
+counts, and queue sizes are ignored. New endpoints are reported and allowed.
+An empty baseline passes after recording the post-reboot snapshot.
+
+If an original endpoint is still missing at the deadline, the role fails and
+preserves the comparison in `system_update_result.listeners`. The supplied
+playbook stops subsequent batches. `reboot_performed` remains `true` because the
+reboot itself completed.
+
+For example, allow a reboot, wait up to ten minutes for listeners, and ignore
+a known temporary TCP port:
+
+```sh
+ansible-playbook -i inventory.ini update_system.yml \
+  -e '{"system_update_reboot": true, "system_update_listener_timeout": 600, "system_update_listener_exclude_ports": [49152]}'
+```
+
+Exclude only ports that are expected to disappear or change across reboots.
+Exclusions apply to every bind address for the specified port. To disable this
+comparison, set `system_update_check_listeners: false`.
+
+The bundled module reads `/proc/net/tcp` and `/proc/net/tcp6`; it does not require
+`ss` or additional Python packages. It inspects only the network namespace in
+which Ansible executes. UDP, Unix sockets, separate container network namespaces,
+firewall reachability, and application responses are outside this check.
+Services already stopped before the snapshot are not part of the baseline;
+use explicit service or application checks for those requirements.
+
+Listener checks are skipped in `--check` mode, when reboots are disabled, or
+when no reboot is required.
+
 ## Execution Results
 
 Each enabled run creates a `system_update_result` host fact, for example:
@@ -236,7 +284,26 @@ system_update_result:
   packages_changed: true
   reboot_required: true
   reboot_performed: false
+  listeners:
+    checked: false
+    before: []
+    after: []
+    missing: []
+    additional: []
 ```
+
+`listeners.checked` means the post-reboot comparison completed, including when
+listeners are missing. Each endpoint in the four lists contains `family`
+(`ipv4` or `ipv6`), `address`, and `port`. For example:
+
+```yaml
+family: ipv4
+address: 127.0.0.1
+port: 5432
+```
+
+If no comparison runs, `listeners.checked` remains `false`. If the reboot or
+post-reboot inspection fails, a captured `listeners.before` baseline is retained.
 
 `disk_space` contains an entry for each checked path. `prechecks_passed`
 refers to the preflight checks; the role does not check application services.
@@ -263,8 +330,9 @@ messages on stderr are treated as errors to prevent a diagnostic failure
 from triggering a reboot.
 
 A reboot occurs only when `system_update_reboot: true` and the check reports
-that one is required. Ansible waits for the server to return; application
-service checks and removal from a load balancer must be added for your system.
+that one is required. Ansible waits for the server to return and, by default,
+for its original TCP listeners to return. Application response checks and removal
+from a load balancer must be added for your system.
 When reboots are disabled, batch processing continues after reporting that
 a reboot is required. In `--check` mode, both the reboot check and the reboot
 are skipped: packages have not been updated, so the final reboot requirement
@@ -293,6 +361,12 @@ nonexistent paths, missing and inaccessible repositories, a successful run,
 and disabled repository checks. Each scenario is also tested in `--check`
 mode. `ansible-playbook` must be in PATH; use `ANSIBLE_PLAYBOOK` to specify
 an alternative executable path.
+
+Listener unit tests cover IPv4/IPv6 parsing, byte order, exclusions, delayed
+startup, additional endpoints, and timeouts. Listener task tests run the actual
+Ansible tasks and bundled module against fixture TCP tables, including a missing
+listener failure with the comparison preserved. They do not reboot a host or
+replace a full maintenance test on a Linux VM.
 
 Parameter semantics: [ansible.builtin.dnf](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/dnf_module.html),
 [ansible.builtin.reboot](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/reboot_module.html),

@@ -1,0 +1,16 @@
+---
+- name: Capture TCP LISTEN endpoints
+  system_update_listeners:
+    exclude_ports: "{{ system_update_listener_exclude_ports }}"
+  register: _system_update_listeners_before
+
+- name: Record the listener baseline for this reboot
+  ansible.builtin.set_fact:
+    system_update_result: >-
+      {{ system_update_result | combine({'listeners': {
+        'checked': false,
+        'before': _system_update_listeners_before.listeners,
+        'after': [],
+        'missing': [],
+        'additional': []
+      }}) }}

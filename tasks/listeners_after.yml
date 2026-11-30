@@ -1,0 +1,28 @@
+---
+- name: Wait for all original TCP LISTEN endpoints to return
+  system_update_listeners:
+    expected: "{{ system_update_result.listeners.before }}"
+    exclude_ports: "{{ system_update_listener_exclude_ports }}"
+    timeout: "{{ system_update_listener_timeout }}"
+  register: _system_update_listeners_after
+
+- name: Record listener comparison including missing endpoints
+  ansible.builtin.set_fact:
+    system_update_result: >-
+      {{ system_update_result | combine({'listeners':
+        system_update_result.listeners | combine({
+          'checked': true,
+          'after': _system_update_listeners_after.listeners,
+          'missing': _system_update_listeners_after.missing,
+          'additional': _system_update_listeners_after.additional
+        })
+      }) }}
+
+- name: Require all original TCP listeners before continuing maintenance
+  ansible.builtin.assert:
+    that:
+      - _system_update_listeners_after.restored
+    fail_msg: >-
+      TCP listeners did not return within {{ system_update_listener_timeout }} seconds:
+      {{ system_update_result.listeners.missing }}.
+      The host rebooted successfully, but maintenance verification failed.
